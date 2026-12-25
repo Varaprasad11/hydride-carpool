@@ -19,6 +19,8 @@ from auth import (
 )
 from db import get_conn
 from hyd_data import (
+    EMAIL_RE,
+    PERSONAL_EMAIL_DOMAINS,
     estimate_ride_metrics,
     match_ride_locations,
     reverse_geocode_hint,
@@ -28,6 +30,62 @@ from hyd_data import (
 
 PLATE_RE = re.compile(r"^[A-Z]{2}\s?\d{1,2}\s?[A-Z]{1,3}\s?\d{3,4}$")
 AVATAR_COLORS = ["#0F766E", "#0369A1", "#7C3AED", "#B45309", "#059669", "#BE185D", "#1D4ED8"]
+
+
+def _admin_support_email() -> str:
+    return (os.environ.get("ADMIN_SUPPORT_EMAIL") or "dvaraprasad@eyelinestudios.com").strip()
+
+
+def _send_email_mandatory(to_email: str, subject: str, body_text: str):
+    """Send email via configured SMTP server (supports STARTTLS 587 and SSL 465). Raises APIError if unconfigured."""
+    smtp_host = os.environ.get("SMTP_HOST", "").strip()
+    smtp_user = os.environ.get("SMTP_USER", "").strip()
+    smtp_pass = os.environ.get("SMTP_PASS", "").strip()
+    if not (smtp_host and smtp_user and smtp_pass):
+        raise APIError(
+            503,
+            "Email OTP delivery is mandatory, but SMTP email settings (SMTP_HOST, SMTP_USER, SMTP_PASS) are not configured on the server yet. Please configure SMTP in your Render Environment settings so OTPs are sent directly to user inboxes.",
+            "SMTP_NOT_CONFIGURED",
+        )
+    smtp_port = int(os.environ.get("SMTP_PORT", "587"))
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = os.environ.get("SMTP_FROM", smtp_user).strip()
+    msg["To"] = to_email
+    msg.set_content(body_text)
+    try:
+        if smtp_port == 465:
+            with smtplib.SMTP_SSL(smtp_host, smtp_port, timeout=12) as server:
+                server.login(smtp_user, smtp_pass)
+                server.send_message(msg)
+        else:
+            with smtplib.SMTP(smtp_host, smtp_port, timeout=12) as server:
+                server.starttls()
+                server.login(smtp_user, smtp_pass)
+                server.send_message(msg)
+    except Exception as exc:
+        raise APIError(502, f"Failed to send verification email to {to_email}: {exc}", "SMTP_SEND_FAILED")
+
+
+def _try_send_email_optional(to_email: str, subject: str, body_text: str):
+    """Best-effort notification email to Admin when SMTP is configured."""
+    try:
+        if os.environ.get("SMTP_HOST") and os.environ.get("SMTP_USER") and os.environ.get("SMTP_PASS"):
+            _send_email_mandatory(to_email, subject, body_text)
+    except Exception:
+        pass
+
+
+def _approved_gmail_record(conn, email: str):
+    return conn.execute(
+        "SELECT * FROM gmail_approval_requests WHERE email = ? AND status = 'approved'",
+        (email.strip().lower(),),
+    ).fetchone()
+
+
+def _is_personal_email(email: str) -> bool:
+    m = EMAIL_RE.match((email or "").strip().lower())
+    return bool(m and m.group(1) in PERSONAL_EMAIL_DOMAINS)
 
 
 class APIError(Exception):
@@ -150,6 +208,7 @@ def handle_api(method: str, path: str, query: dict, body: dict, token: str, db_p
                     "user": user,
                     "stats": _community_stats(conn),
                     "today": datetime.now().strftime("%Y-%m-%d"),
+                    "admin_email": _admin_support_email(),
                 },
                 headers,
             )
@@ -225,7 +284,7 @@ def handle_api(method: str, path: str, query: dict, body: dict, token: str, db_p
                 headers,
             )
 
-        # 5. Auth: Strict Official Company Email + OTP Registration (Step 1: Request OTP)
+        # 5. Auth: Official Company Email (OR Admin-Approved Gmail) + Mandatory Email OTP (Step 1)
         if method == "POST" and path == "/api/auth/register/request-otp":
             full_name = (body.get("full_name") or "").strip()
             email = (body.get("email") or "").strip().lower()
@@ -235,76 +294,214 @@ def handle_api(method: str, path: str, query: dict, body: dict, token: str, db_p
 
             if len(full_name) < 2:
                 raise APIError(400, "Please enter your full name.")
-            ok, err, company = validate_corporate_email(email)
-            if not ok:
-                raise APIError(400, err, "PERSONAL_EMAIL_BLOCKED")
+            if not EMAIL_RE.match(email):
+                raise APIError(400, "Please enter a valid email address.")
             if len(password) < 6:
                 raise APIError(400, "Password must be at least 6 characters.")
             if len(phone) < 8:
                 raise APIError(400, "Please enter a valid mobile number.")
 
+            company = ""
+            designation = ""
+            employee_id = ""
+
+            if _is_personal_email(email):
+                approved = _approved_gmail_record(conn, email)
+                if not approved:
+                    pending = conn.execute(
+                        "SELECT status FROM gmail_approval_requests WHERE email = ?", (email,)
+                    ).fetchone()
+                    if pending and pending["status"] == "pending":
+                        raise APIError(
+                            403,
+                            f"Your Gmail employee confirmation request is pending Admin approval. You can also write to {_admin_support_email()} with your Company Name, Designation, and Employee ID.",
+                            "GMAIL_PENDING_APPROVAL",
+                        )
+                    raise APIError(
+                        403,
+                        f"Personal emails (like Gmail) need Admin approval first. Please write to {_admin_support_email()} or submit your Company Name, Designation, and Employee ID below for employee confirmation.",
+                        "GMAIL_APPROVAL_REQUIRED",
+                    )
+                company = approved["company_name"]
+                designation = approved["designation"]
+                employee_id = approved["employee_id"]
+            else:
+                ok, err, company = validate_corporate_email(email)
+                if not ok:
+                    raise APIError(400, err, "INVALID_EMAIL")
+
             existing = conn.execute("SELECT id FROM users WHERE email = ? OR corp_email = ?", (email, email)).fetchone()
             if existing:
-                raise APIError(409, "An account with this official company email already exists. Please sign in.")
+                raise APIError(409, "An account with this email already exists. Please use User Login.")
 
             code = f"{secrets.randbelow(900000) + 100000}"
             expires = (datetime.now(timezone.utc) + timedelta(minutes=15)).replace(microsecond=0).isoformat()
+
+            # Mandatory real email delivery — NEVER expose OTP in the app UI
+            _send_email_mandatory(
+                email,
+                f"HydRide Verification OTP: {code}",
+                f"Hi {full_name},\n\n"
+                f"Your 6-digit HydRide verification OTP is: {code}\n"
+                f"This OTP expires in 15 minutes.\n\n"
+                f"Do not share this code with anyone.\n"
+                f"— HydRide (0% Commission Hyderabad Carpool)",
+            )
+
             conn.execute("UPDATE registration_otps SET used = 1 WHERE corp_email = ? AND used = 0", (email,))
             conn.execute(
                 """
                 INSERT INTO registration_otps (
-                    corp_email, company_name, full_name, password_hash, phone, gender, code, expires_at, used, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                    corp_email, company_name, designation, employee_id, full_name, password_hash, phone, gender, code, expires_at, used, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
                 """,
-                (email, company, full_name, hash_password(password), phone, gender, code, expires, now_iso()),
+                (email, company, designation, employee_id, full_name, hash_password(password), phone, gender, code, expires, now_iso()),
             )
             conn.commit()
 
-            # Optional real SMTP email delivery when configured in cloud environment
-            smtp_sent = False
-            smtp_host = os.environ.get("SMTP_HOST", "").strip()
-            smtp_user = os.environ.get("SMTP_USER", "").strip()
-            smtp_pass = os.environ.get("SMTP_PASS", "").strip()
-            if smtp_host and smtp_user and smtp_pass:
-                try:
-                    smtp_port = int(os.environ.get("SMTP_PORT", "587"))
-                    msg = EmailMessage()
-                    msg["Subject"] = f"HydRide Verification OTP: {code}"
-                    msg["From"] = os.environ.get("SMTP_FROM", smtp_user)
-                    msg["To"] = email
-                    msg.set_content(
-                        f"Hi {full_name},\n\nYour 6-digit HydRide official company verification OTP is: {code}\n"
-                        f"This code expires in 15 minutes.\n\n— HydRide (0% Commission Hyderabad Carpool)"
+            return (
+                200,
+                {
+                    "ok": True,
+                    "corp_email": email,
+                    "company_name": company,
+                    "expires_in_minutes": 15,
+                    "message": f"6-digit OTP has been sent to {email}. Please check your email inbox (and spam folder).",
+                },
+                headers,
+            )
+
+        # 5b. Gmail Employee Confirmation Request (Company Name + Designation + Employee ID -> Admin Approval)
+        if method == "POST" and path == "/api/auth/gmail-request":
+            email = (body.get("email") or "").strip().lower()
+            full_name = (body.get("full_name") or "").strip()
+            phone = (body.get("phone") or "").strip()
+            gender = (body.get("gender") or "Prefer not to say").strip()
+            company_name = (body.get("company_name") or "").strip()
+            designation = (body.get("designation") or "").strip()
+            employee_id = (body.get("employee_id") or "").strip().upper()
+
+            if not EMAIL_RE.match(email):
+                raise APIError(400, "Please enter a valid Gmail / personal email address.")
+            if len(full_name) < 2:
+                raise APIError(400, "Please enter your full name.")
+            if len(phone) < 8:
+                raise APIError(400, "Please enter your mobile number.")
+            if len(company_name) < 2:
+                raise APIError(400, "Please enter your Company Name.")
+            if len(designation) < 2:
+                raise APIError(400, "Please enter your Designation.")
+            if len(employee_id) < 2:
+                raise APIError(400, "Please enter your Employee ID.")
+
+            ts = now_iso()
+            existing = conn.execute("SELECT id, status FROM gmail_approval_requests WHERE email = ?", (email,)).fetchone()
+            if existing:
+                if existing["status"] == "approved":
+                    return (
+                        200,
+                        {"ok": True, "status": "approved", "message": "Your Gmail is already approved! You can register with OTP now."},
+                        headers,
                     )
-                    with smtplib.SMTP(smtp_host, smtp_port, timeout=10) as server:
-                        server.starttls()
-                        server.login(smtp_user, smtp_pass)
-                        server.send_message(msg)
-                    smtp_sent = True
-                except Exception as exc:
-                    raise APIError(502, f"Could not send OTP email via SMTP: {exc}")
+                conn.execute(
+                    """
+                    UPDATE gmail_approval_requests
+                    SET full_name = ?, phone = ?, gender = ?, company_name = ?, designation = ?, employee_id = ?, status = 'pending', created_at = ?
+                    WHERE id = ?
+                    """,
+                    (full_name, phone, gender, company_name, designation, employee_id, ts, existing["id"]),
+                )
+            else:
+                conn.execute(
+                    """
+                    INSERT INTO gmail_approval_requests (
+                        email, full_name, phone, gender, company_name, designation, employee_id, status, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+                    """,
+                    (email, full_name, phone, gender, company_name, designation, employee_id, ts),
+                )
+            conn.commit()
 
-            resp_payload = {
-                "ok": True,
-                "corp_email": email,
-                "company_name": company,
-                "expires_in_minutes": 15,
-                "smtp_sent": smtp_sent,
-                "message": f"6-digit OTP sent to your official email {email} ({company}).",
-            }
-            if not smtp_sent:
-                resp_payload["dev_otp_preview"] = code
-            return 200, resp_payload, headers
+            _try_send_email_optional(
+                _admin_support_email(),
+                f"HydRide Gmail Approval Request: {full_name} ({company_name})",
+                f"New Gmail Employee Confirmation Request:\n\n"
+                f"Name: {full_name}\n"
+                f"Email: {email}\n"
+                f"Phone: {phone}\n"
+                f"Company Name: {company_name}\n"
+                f"Designation: {designation}\n"
+                f"Employee ID: {employee_id}\n\n"
+                f"Open HydRide -> Profile -> Admin Approvals to approve or reject this request.",
+            )
+            return (
+                201,
+                {
+                    "ok": True,
+                    "status": "pending",
+                    "message": "Employee confirmation request submitted! Once Admin approves it, you can register and log in with your Gmail.",
+                },
+                headers,
+            )
 
-        # 6. Auth: Complete Company Email Registration with OTP (Step 2: Verify OTP & Create Account)
+        # 5c. Admin Endpoints: List & Approve/Reject Gmail Employee Requests
+        if method == "GET" and path == "/api/admin/gmail-requests":
+            user = _require_user(conn, token)
+            if not user.get("is_admin"):
+                raise APIError(403, "Admin access required.")
+            rows = conn.execute(
+                "SELECT * FROM gmail_approval_requests ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, id DESC"
+            ).fetchall()
+            return 200, {"requests": [dict(r) for r in rows]}, headers
+
+        m_adm = re.match(r"^/api/admin/gmail-requests/(\d+)/decision$", path)
+        if method == "POST" and m_adm:
+            user = _require_user(conn, token)
+            if not user.get("is_admin"):
+                raise APIError(403, "Admin access required.")
+            req_id = int(m_adm.group(1))
+            decision = (body.get("decision") or "").strip().lower()
+            admin_note = (body.get("admin_note") or "").strip()[:200]
+            if decision not in ("approved", "rejected"):
+                raise APIError(400, "Decision must be approved or rejected.")
+            rec = conn.execute("SELECT * FROM gmail_approval_requests WHERE id = ?", (req_id,)).fetchone()
+            if not rec:
+                raise APIError(404, "Request not found.")
+            conn.execute(
+                "UPDATE gmail_approval_requests SET status = ?, admin_note = ?, reviewed_at = ? WHERE id = ?",
+                (decision, admin_note, now_iso(), req_id),
+            )
+            conn.commit()
+
+            if decision == "approved":
+                _try_send_email_optional(
+                    rec["email"],
+                    "HydRide: Your Gmail Employee Verification Is Approved!",
+                    f"Hi {rec['full_name']},\n\n"
+                    f"Great news! Admin has approved your employee verification ({rec['company_name']} · {rec['designation']} · ID {rec['employee_id']}).\n"
+                    f"You can now register and sign in on HydRide using {rec['email']} with email OTP!\n\n"
+                    f"— HydRide Team",
+                )
+            return (
+                200,
+                {
+                    "ok": True,
+                    "status": decision,
+                    "message": f"Request for {rec['email']} marked {decision}.",
+                },
+                headers,
+            )
+
+        # 6. Auth: Complete Registration with Email OTP (Step 2)
         if method == "POST" and path == "/api/auth/register/verify":
             email = (body.get("email") or "").strip().lower()
             code = (body.get("code") or "").strip()
-            ok, err, _ = validate_corporate_email(email)
-            if not ok:
-                raise APIError(400, err, "PERSONAL_EMAIL_BLOCKED")
+            if not EMAIL_RE.match(email):
+                raise APIError(400, "Please enter a valid email address.")
+            if _is_personal_email(email) and not _approved_gmail_record(conn, email):
+                raise APIError(403, "Admin approval is required before registering with Gmail.", "GMAIL_APPROVAL_REQUIRED")
             if len(code) != 6 or not code.isdigit():
-                raise APIError(400, "Please enter the 6-digit OTP sent to your company email.")
+                raise APIError(400, "Please enter the 6-digit OTP sent to your email.")
 
             rec = conn.execute(
                 """
@@ -315,11 +512,11 @@ def handle_api(method: str, path: str, query: dict, body: dict, token: str, db_p
                 (email,),
             ).fetchone()
             if not rec:
-                raise APIError(400, "No active OTP found for this company email. Please request a new OTP.")
+                raise APIError(400, "No active OTP found for this email. Please request a new OTP.")
             if datetime.fromisoformat(rec["expires_at"]) < datetime.now(timezone.utc):
                 raise APIError(400, "This OTP has expired. Please request a new one.")
             if rec["code"] != code:
-                raise APIError(400, "Incorrect 6-digit OTP. Please check your company email and try again.")
+                raise APIError(400, "Incorrect 6-digit OTP. Please check your email and try again.")
 
             existing = conn.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()
             if existing:
@@ -332,8 +529,9 @@ def handle_api(method: str, path: str, query: dict, body: dict, token: str, db_p
                 """
                 INSERT INTO users (
                     full_name, email, password_hash, phone, gender, avatar_color,
-                    corp_email, corp_company, corp_verified, corp_verified_at, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+                    corp_email, corp_company, corp_verified, corp_verified_at,
+                    employee_id, designation, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
                 """,
                 (
                     rec["full_name"],
@@ -345,6 +543,8 @@ def handle_api(method: str, path: str, query: dict, body: dict, token: str, db_p
                     rec["corp_email"],
                     rec["company_name"],
                     ts,
+                    rec["employee_id"] or "",
+                    rec["designation"] or "",
                     ts,
                 ),
             )
@@ -356,21 +556,26 @@ def handle_api(method: str, path: str, query: dict, body: dict, token: str, db_p
                 201,
                 {
                     "user": _serialize_user_with_penalties(conn, user_id),
-                    "message": f"Welcome! Your {rec['company_name']} email is verified.",
+                    "message": f"Welcome! Your email is verified ({rec['company_name']}).",
                 },
                 headers,
             )
 
-        # 7. Auth: Login (Strictly Official Company Email Only)
+        # 7. Auth: User Login (Company Email OR Admin-Approved Gmail)
         if method == "POST" and path == "/api/auth/login":
             email = (body.get("email") or "").strip().lower()
             password = body.get("password") or ""
-            ok, err, _ = validate_corporate_email(email)
-            if not ok:
-                raise APIError(400, err, "PERSONAL_EMAIL_BLOCKED")
+            if not EMAIL_RE.match(email):
+                raise APIError(400, "Please enter a valid email address.")
+            if _is_personal_email(email) and not _approved_gmail_record(conn, email):
+                raise APIError(
+                    403,
+                    f"Gmail login requires Admin employee approval first. Please write to {_admin_support_email()} or submit your Company Name, Designation, and Employee ID for approval.",
+                    "GMAIL_APPROVAL_REQUIRED",
+                )
             row = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
             if not row or not verify_password(password, row["password_hash"]):
-                raise APIError(401, "Invalid official company email or password.")
+                raise APIError(401, "Invalid email or password.")
             sess_token = create_session(conn, row["id"])
             headers["Set-Cookie"] = f"hydride_session={sess_token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=1209600"
             return 200, {"user": _serialize_user_with_penalties(conn, row["id"])}, headers
