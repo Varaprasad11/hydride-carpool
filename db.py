@@ -31,7 +31,9 @@ CREATE TABLE IF NOT EXISTS users (
     corp_verified INTEGER DEFAULT 1,
     corp_verified_at TEXT NOT NULL,
     employee_id TEXT DEFAULT '',
+    designation TEXT DEFAULT '',
     office_campus TEXT DEFAULT '',
+    is_admin INTEGER DEFAULT 0,
     vehicle_type TEXT DEFAULT 'car',
     vehicle_model TEXT DEFAULT '',
     vehicle_number TEXT DEFAULT '',
@@ -57,6 +59,8 @@ CREATE TABLE IF NOT EXISTS registration_otps (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     corp_email TEXT NOT NULL,
     company_name TEXT NOT NULL,
+    designation TEXT DEFAULT '',
+    employee_id TEXT DEFAULT '',
     full_name TEXT NOT NULL,
     password_hash TEXT NOT NULL,
     phone TEXT NOT NULL,
@@ -65,6 +69,21 @@ CREATE TABLE IF NOT EXISTS registration_otps (
     expires_at TEXT NOT NULL,
     used INTEGER DEFAULT 0,
     created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS gmail_approval_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    email TEXT NOT NULL UNIQUE,
+    full_name TEXT NOT NULL,
+    phone TEXT NOT NULL,
+    gender TEXT DEFAULT 'Prefer not to say',
+    company_name TEXT NOT NULL,
+    designation TEXT NOT NULL,
+    employee_id TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    admin_note TEXT DEFAULT '',
+    created_at TEXT NOT NULL,
+    reviewed_at TEXT DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS rides (
@@ -172,11 +191,47 @@ CREATE INDEX IF NOT EXISTS idx_messages_ride ON ride_messages(ride_id);
 """
 
 
+def _ensure_migrations(conn: sqlite3.Connection):
+    """Safely upgrade existing local/cloud SQLite databases without losing users."""
+    u_cols = {row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
+    if "designation" not in u_cols:
+        conn.execute("ALTER TABLE users ADD COLUMN designation TEXT DEFAULT ''")
+    if "is_admin" not in u_cols:
+        conn.execute("ALTER TABLE users ADD COLUMN is_admin INTEGER DEFAULT 0")
+
+    o_cols = {row["name"] for row in conn.execute("PRAGMA table_info(registration_otps)").fetchall()}
+    if "designation" not in o_cols:
+        conn.execute("ALTER TABLE registration_otps ADD COLUMN designation TEXT DEFAULT ''")
+    if "employee_id" not in o_cols:
+        conn.execute("ALTER TABLE registration_otps ADD COLUMN employee_id TEXT DEFAULT ''")
+
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS gmail_approval_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            email TEXT NOT NULL UNIQUE,
+            full_name TEXT NOT NULL,
+            phone TEXT NOT NULL,
+            gender TEXT DEFAULT 'Prefer not to say',
+            company_name TEXT NOT NULL,
+            designation TEXT NOT NULL,
+            employee_id TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            admin_note TEXT DEFAULT '',
+            created_at TEXT NOT NULL,
+            reviewed_at TEXT DEFAULT ''
+        )
+        """
+    )
+    conn.commit()
+
+
 def init_db(db_path: str = None):
     """Initialize a clean SQLite database (no hardcoded pickup hubs or fake rides)."""
     conn = get_conn(db_path)
     try:
         conn.executescript(SCHEMA_SQL)
         conn.commit()
+        _ensure_migrations(conn)
     finally:
         conn.close()
