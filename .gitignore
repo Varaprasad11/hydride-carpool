@@ -1,0 +1,12 @@
+# Local SQLite database files
+hydride.db
+hydride.db-wal
+hydride.db-shm
+*.db
+
+# Python caches
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
