@@ -3,9 +3,9 @@
     "relation": ["delegate_permission/common.handle_all_urls"],
     "target": {
       "namespace": "android_app",
-      "package_name": "in.hydride.twa",
+      "package_name": "com.onrender.hydride_carpool.twa",
       "sha256_cert_fingerprints": [
-        "REPLACE_WITH_SHA256_FINGERPRINT_FROM_PWABUILDER_OR_PLAY_CONSOLE"
+        "23:30:A7:9B:75:A2:92:DA:44:2C:13:CA:F9:D7:46:9E:97:21:6F:2D:BA:B2:3A:2B:9D:5E:17:B6:41:E8:9E:5D"
       ]
     }
   }
