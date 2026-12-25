@@ -4,6 +4,14 @@ hydride.db-wal
 hydride.db-shm
 *.db
 
+# Play Store signing keys & build artifacts (NEVER commit)
+play-store-package/
+*.keystore
+*.jks
+*.aab
+*.apk
+signing-key-info.txt
+
 # Python caches
 __pycache__/
 *.py[cod]
