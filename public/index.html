@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0F766E" />
+  <meta name="description" content="HydRide — Corporate-verified daily carpooling and bikepooling for Hyderabad commuters." />
+  <title>HydRide — Hyderabad Verified Carpool</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/png" href="/icon-192.png" />
+  <link rel="apple-touch-icon" href="/icon-192.png" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="topbar-inner">
+        <button class="brand" id="brandHomeBtn" aria-label="HydRide Home">
+          <img src="/icon.svg" alt="" class="brand-logo" />
+          <div class="brand-text">
+            <span class="brand-name">HydRide</span>
+            <span class="brand-sub">Hyderabad Carpool</span>
+          </div>
+        </button>
+
+        <nav class="desktop-nav" aria-label="Primary Navigation">
+          <button class="nav-pill active" data-tab="find">Find Ride</button>
+          <button class="nav-pill" data-tab="offer">Offer Ride</button>
+          <button class="nav-pill" data-tab="trips">My Rides <span class="nav-badge hidden" id="desktopTripsBadge"></span></button>
+          <button class="nav-pill" data-tab="verify">Verify Badge</button>
+          <button class="nav-pill" data-tab="profile">Profile</button>
+        </nav>
+
+        <div class="topbar-actions">
+          <button class="btn btn-coffee btn-sm" id="topbarCoffeeBtn" title="0% Commission — Help maintain HydRide servers">☕ Coffee</button>
+          <div id="topbarUserArea">
+            <button class="btn btn-primary btn-sm" id="topbarSignInBtn">Sign In</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main View Container -->
+    <main class="main-container" id="mainContent">
+      <!-- Views rendered dynamically by app.js -->
+    </main>
+
+    <!-- Bottom Mobile Tab Bar -->
+    <nav class="bottom-nav" aria-label="Mobile Navigation">
+      <button class="bnav-item active" data-tab="find">
+        <span class="bnav-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>
+        </span>
+        <span>Find</span>
+      </button>
+      <button class="bnav-item" data-tab="offer">
+        <span class="bnav-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>
+        </span>
+        <span>Offer</span>
+      </button>
+      <button class="bnav-item" data-tab="trips">
+        <span class="bnav-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 17h14M5 12l2-5h10l2 5M4 12h16v5H4z"/><circle cx="7.5" cy="17" r="1.5"/><circle cx="16.5" cy="17" r="1.5"/></svg>
+        </span>
+        <span>My Rides</span>
+        <span class="bnav-dot hidden" id="mobileTripsBadge"></span>
+      </button>
+      <button class="bnav-item" data-tab="verify">
+        <span class="bnav-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l7 4v6c0 5-3.5 9-7 10-3.5-1-7-5-7-10V6l7-4z"/><path d="M9 12l2 2 4-4"/></svg>
+        </span>
+        <span>Verify</span>
+      </button>
+      <button class="bnav-item" data-tab="profile">
+        <span class="bnav-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 4-6 8-6s8 2 8 6"/></svg>
+        </span>
+        <span>Profile</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Modal / Drawer Root -->
+  <div id="modalRoot" class="modal-backdrop hidden" role="dialog" aria-modal="true"></div>
+
+  <!-- Toast Root -->
+  <div id="toastRoot" class="toast-stack" aria-live="polite"></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
