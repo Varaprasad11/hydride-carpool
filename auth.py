@@ -124,16 +124,26 @@ def serialize_user(row, include_private: bool = False, unpaid_penalty_inr: int =
         **trust,
     }
     if include_private:
+        admin_emails = {
+            e.strip().lower()
+            for e in (
+                __import__("os").environ.get("ADMIN_EMAILS", "dvaraprasad@eyelinestudios.com")
+            ).split(",")
+            if e.strip()
+        }
+        is_admin = bool(d.get("is_admin")) or (d["email"].lower() in admin_emails)
         out.update(
             {
                 "email": d["email"],
                 "phone": d["phone"],
                 "corp_email": d["corp_email"],
                 "employee_id": d["employee_id"],
+                "designation": d.get("designation") or "",
                 "dl_last4": d["dl_last4"],
                 "corp_verified_at": d["corp_verified_at"],
                 "created_at": d["created_at"],
                 "unpaid_penalty_inr": int(unpaid_penalty_inr or 0),
+                "is_admin": is_admin,
             }
         )
     return out
