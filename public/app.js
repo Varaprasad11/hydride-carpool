@@ -4,6 +4,8 @@ import { renderLiveRouteMap } from "./map.js";
 const state = {
   tab: "find",
   user: null,
+  adminEmail: "dvaraprasad@eyelinestudios.com",
+  adminRequests: [],
   stats: {},
   today: "",
   rides: [],
@@ -49,7 +51,8 @@ const state = {
     notes: "",
     estimate: null,
   },
-  regOtpPending: null, // { corp_email, company_name, dev_otp_preview }
+  regOtpPending: null, // { corp_email, company_name }
+  gmailPrefill: "",
 };
 
 /* ---------------- Helpers ---------------- */
@@ -366,8 +369,8 @@ function syncNavUI() {
     `;
     document.getElementById("topbarProfileChip").addEventListener("click", () => switchTab("profile"));
   } else {
-    area.innerHTML = `<button class="btn btn-primary btn-sm" id="topbarSignInBtn">Company Login</button>`;
-    document.getElementById("topbarSignInBtn").addEventListener("click", () => openAuthModal("register"));
+    area.innerHTML = `<button class="btn btn-primary btn-sm" id="topbarSignInBtn">User Login</button>`;
+    document.getElementById("topbarSignInBtn").addEventListener("click", () => openAuthModal("login"));
   }
 }
 
@@ -395,6 +398,7 @@ async function bootstrap() {
   state.user = data.user;
   state.stats = data.stats;
   state.today = data.today;
+  if (data.admin_email) state.adminEmail = data.admin_email;
   if (!state.offerDraft.ride_date) state.offerDraft.ride_date = data.today;
   prefillOfferFromUser();
   syncNavUI();
@@ -444,6 +448,14 @@ async function loadMyTrips() {
   state.trips.penalties = penData.penalties || [];
   state.trips.loaded = true;
   if (meData.user) state.user = meData.user;
+  if (state.user?.is_admin) {
+    try {
+      const adm = await api("/api/admin/gmail-requests");
+      state.adminRequests = adm.requests || [];
+    } catch (_) {}
+  } else {
+    state.adminRequests = [];
+  }
   syncNavUI();
 }
 
@@ -491,36 +503,31 @@ function renderFindView(root) {
 
   root.innerHTML = `
     <section class="card-hero">
-      <div class="hero-eyebrow">🤝 0% Commission · Official Company Email Only · Zero Detours</div>
-      <h1 class="hero-title">Current Location → Dropping Location</h1>
-      <p class="hero-sub">Enter your current location and dropping location to find verified office commuters. Riders go directly to the driver's start point — fair cost-sharing (or ₹0 free).</p>
-
       <form class="search-panel" id="rideSearchForm">
         <div class="form-grid-2" style="grid-column:1 / -1;">
           <div class="field autocomplete-wrap">
-            <label for="searchPickup">Your Current Location</label>
+            <label for="searchPickup">Current Location</label>
             <div class="input-with-btn">
-              <input id="searchPickup" class="input" autocomplete="off" placeholder="Tap GPS or type current area..." value="${esc(state.search.pickup)}" />
+              <input id="searchPickup" class="input" autocomplete="off" placeholder="Use GPS or enter location" value="${esc(state.search.pickup)}" />
               <button type="button" class="btn btn-secondary btn-sm" id="findGpsBtn" title="Use Current GPS">🎯 GPS</button>
             </div>
             <div id="searchPickupAc" class="autocomplete-list hidden"></div>
           </div>
 
           <div class="field autocomplete-wrap">
-            <label for="searchDrop">Dropping Location (Visible Live)</label>
-            <input id="searchDrop" class="input" autocomplete="off" placeholder="Type dropping location (e.g., Mindspace, Gachibowli)..." value="${esc(state.search.drop)}" />
+            <label for="searchDrop">Dropping Location</label>
+            <input id="searchDrop" class="input" autocomplete="off" placeholder="Enter dropping location" value="${esc(state.search.drop)}" />
             <div id="searchDropAc" class="autocomplete-list hidden"></div>
           </div>
         </div>
 
         <div id="liveFindDropPreview" class="live-drop-pill ${state.search.drop ? "" : "hidden"}" style="grid-column:1 / -1;">
-          <span>🏁 Dropping Location: <strong id="liveFindDropText">${esc(state.search.drop)}</strong></span>
-          <span style="font-size:0.75rem;">Visible on route map</span>
+          <span>🏁 <strong id="liveFindDropText">${esc(state.search.drop)}</strong></span>
         </div>
 
         <div class="search-meta-row">
           <div class="field">
-            <label>Travel Date (Tap Calendar)</label>
+            <label>Travel Date</label>
             <div id="searchDateCal" class="cal-field-wrap"></div>
           </div>
           <div class="field">
@@ -794,8 +801,8 @@ function renderOfferView(root) {
       !state.user
         ? `
       <div class="alert alert-warn" style="margin-bottom:14px;">
-        <div><strong>Official Company Email Required:</strong> Sign in or register with your company email + 6-digit OTP (no gmail.com) to offer rides.</div>
-        <button class="btn btn-primary btn-sm" id="offerSignInBtn">Company Login / Signup</button>
+        <div><strong>Sign in to offer a ride</strong> with your company email or admin-approved Gmail.</div>
+        <button class="btn btn-primary btn-sm" id="offerSignInBtn">User Login</button>
       </div>`
         : needsVehicleReg
         ? `
@@ -846,25 +853,24 @@ function renderOfferView(root) {
 
     <div class="split-grid" style="${needsVehicleReg ? "opacity:0.55;pointer-events:none;" : ""}">
       <form class="card form-grid" id="offerRideForm">
-        <div class="pickup-callout">
-          <strong>📍 Step 1: Your Current Starting Location → Dropping Location</strong>
-          <div class="field autocomplete-wrap" style="margin-top:6px;">
-            <label for="offerStartLoc">Driver's Current / Starting Location</label>
+        <div class="form-grid">
+          <div class="field autocomplete-wrap">
+            <label for="offerStartLoc">Current / Starting Location</label>
             <div class="input-with-btn">
-              <input id="offerStartLoc" class="input" autocomplete="off" placeholder="Click Use GPS or type your starting point..." value="${esc(d.start_location_text)}" required />
-              <button type="button" class="btn btn-secondary btn-sm" id="offerGpsBtn">🎯 Use Current GPS</button>
+              <input id="offerStartLoc" class="input" autocomplete="off" placeholder="Use GPS or enter starting location" value="${esc(d.start_location_text)}" required />
+              <button type="button" class="btn btn-secondary btn-sm" id="offerGpsBtn">🎯 GPS</button>
             </div>
             <div id="offerStartAc" class="autocomplete-list hidden"></div>
           </div>
 
-          <div class="field autocomplete-wrap" style="margin-top:6px;">
-            <label for="offerDestLoc">Dropping Location (Visible Live As You Type)</label>
-            <input id="offerDestLoc" class="input" autocomplete="off" placeholder="Start typing dropping location (e.g., Mindspace, Waverock)..." value="${esc(d.dest_location_text)}" required />
+          <div class="field autocomplete-wrap">
+            <label for="offerDestLoc">Dropping Location</label>
+            <input id="offerDestLoc" class="input" autocomplete="off" placeholder="Enter dropping location" value="${esc(d.dest_location_text)}" required />
             <div id="offerDestAc" class="autocomplete-list hidden"></div>
           </div>
 
-          <div id="liveOfferDropPill" class="live-drop-pill ${d.dest_location_text ? "" : "hidden"}" style="margin-top:6px;">
-            <span>🏁 Dropping Location: <strong id="liveOfferDropText">${esc(d.dest_location_text)}</strong></span>
+          <div id="liveOfferDropPill" class="live-drop-pill ${d.dest_location_text ? "" : "hidden"}">
+            <span>🏁 <strong id="liveOfferDropText">${esc(d.dest_location_text)}</strong></span>
           </div>
         </div>
 
@@ -1180,9 +1186,9 @@ function renderTripsView(root) {
     root.innerHTML = `
       <div class="empty-state">
         <div style="font-size:2rem;margin-bottom:8px;">🚘</div>
-        <h3>Sign in with your Official Company Email</h3>
+        <h3>Sign in to manage your commutes</h3>
         <p style="margin:6px 0 16px;">Manage booked seats, mark arrival near pickup, and coordinate in commuter chat.</p>
-        <button class="btn btn-primary" id="tripsLoginBtn">Company Login / Signup</button>
+        <button class="btn btn-primary" id="tripsLoginBtn">User Login</button>
       </div>
     `;
     document.getElementById("tripsLoginBtn").addEventListener("click", () => openAuthModal("register"));
@@ -1443,12 +1449,12 @@ function renderVerifyView(root) {
   if (!state.user) {
     root.innerHTML = `
       <div class="trust-banner">
-        <span class="hero-eyebrow">🛡️ Strict Official Company Email Policy</span>
-        <h1 style="margin:6px 0 6px;font-size:1.4rem;">No Gmail / Personal Emails Allowed</h1>
+        <span class="hero-eyebrow">🛡️ Verified Commuter Access</span>
+        <h1 style="margin:6px 0 6px;font-size:1.4rem;">Company Email OTP or Admin-Approved Gmail</h1>
         <p style="margin:0 0 14px;color:#d1fae5;font-size:0.9rem;">
-          HydRide requires every commuter to verify their <strong>official company email via 6-digit OTP</strong> during registration, and every ride host to register their vehicle &amp; Driving License.
+          Sign up directly with your <strong>official company email (OTP sent to inbox)</strong>, or if you use <strong>Gmail</strong>, submit your Company Name, Designation &amp; Employee ID for Admin approval.
         </p>
-        <button class="btn btn-secondary" id="verifyLoginBtn">Register / Sign In with Company Email</button>
+        <button class="btn btn-secondary" id="verifyLoginBtn">User Login / Register</button>
       </div>
     `;
     document.getElementById("verifyLoginBtn").addEventListener("click", () => openAuthModal("register"));
@@ -1602,10 +1608,10 @@ function renderProfileView(root) {
       <div class="empty-state">
         <div style="font-size:2rem;margin-bottom:8px;">👋</div>
         <h3>Welcome to HydRide</h3>
-        <p style="margin:6px 0 16px;">Register with your <strong>official company email + OTP</strong> (gmail.com is not allowed).</p>
+        <p style="margin:6px 0 16px;">Log in or register with your company email (OTP sent to your inbox) or request Gmail employee approval.</p>
         <div class="chip-row" style="justify-content:center;">
-          <button class="btn btn-primary" id="profSignUpBtn">Register with Company Email</button>
-          <button class="btn btn-secondary" id="profSignInBtn">Sign In</button>
+          <button class="btn btn-primary" id="profSignInBtn">User Login</button>
+          <button class="btn btn-secondary" id="profSignUpBtn">Register</button>
         </div>
       </div>
     `;
@@ -1690,6 +1696,45 @@ function renderProfileView(root) {
                  </div>`
           }
         </div>
+
+        ${
+          u.is_admin
+            ? `
+          <div class="card" style="border-color:var(--primary-soft);">
+            <h3 style="margin:0 0 8px;font-size:1rem;color:var(--primary);">🛡️ Admin: Gmail Employee Confirmation Approvals (${state.adminRequests.length})</h3>
+            ${
+              !state.adminRequests.length
+                ? `<p style="margin:0;font-size:0.84rem;color:var(--text-muted);">No Gmail approval requests yet.</p>`
+                : `<div style="display:flex;flex-direction:column;gap:8px;">
+                    ${state.adminRequests
+                      .map(
+                        (req) => `
+                      <div style="padding:10px 12px;border-radius:12px;background:var(--surface-soft);border:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+                        <div>
+                          <div style="font-weight:700;font-size:0.88rem;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                            ${esc(req.full_name)} · <span style="color:var(--primary)">${esc(req.email)}</span>
+                            <span class="badge ${req.status === "approved" ? "badge-verified" : req.status === "pending" ? "badge-gold" : "badge-danger"}">${esc(req.status.toUpperCase())}</span>
+                          </div>
+                          <div style="font-size:0.78rem;color:var(--text-muted);margin-top:3px;">
+                            <strong>${esc(req.company_name)}</strong> · ${esc(req.designation)} · ID: <strong>${esc(req.employee_id)}</strong> · 📞 ${esc(req.phone)}
+                          </div>
+                        </div>
+                        ${
+                          req.status === "pending"
+                            ? `<div style="display:flex;gap:6px;">
+                                 <button class="btn btn-verified btn-sm" data-adm-approve="${req.id}">Approve Gmail</button>
+                                 <button class="btn btn-danger btn-sm" data-adm-reject="${req.id}">Reject</button>
+                               </div>`
+                            : ""
+                        }
+                      </div>`
+                      )
+                      .join("")}
+                  </div>`
+            }
+          </div>`
+            : ""
+        }
       </div>
 
       <aside style="display:flex;flex-direction:column;gap:12px;">
@@ -1728,6 +1773,38 @@ function renderProfileView(root) {
         const res = await api(`/api/penalties/${btn.getAttribute("data-pay-penalty")}/pay`, { method: "POST" });
         state.user = res.user;
         toast(res.message, "success");
+        await loadMyTrips();
+        renderMain();
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+  });
+
+  root.querySelectorAll("[data-adm-approve]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        const res = await api(`/api/admin/gmail-requests/${btn.getAttribute("data-adm-approve")}/decision`, {
+          method: "POST",
+          body: { decision: "approved" },
+        });
+        toast(res.message, "success");
+        await loadMyTrips();
+        renderMain();
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+  });
+
+  root.querySelectorAll("[data-adm-reject]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        const res = await api(`/api/admin/gmail-requests/${btn.getAttribute("data-adm-reject")}/decision`, {
+          method: "POST",
+          body: { decision: "rejected" },
+        });
+        toast(res.message, "info");
         await loadMyTrips();
         renderMain();
       } catch (err) {
@@ -1869,22 +1946,25 @@ function openSearchResultsModal() {
   });
 }
 
-/* Strict Official Company Email + OTP Auth Modal (NO gmail.com allowed!) */
-function openAuthModal(mode = "register") {
+/* User Login / Signup Modal (Mandatory Email OTP + Gmail Employee Approval Workflow) */
+function openAuthModal(mode = "login") {
   const pending = state.regOtpPending;
+  const adminEmail = state.adminEmail || "dvaraprasad@eyelinestudios.com";
+  const mailtoSubject = encodeURIComponent("HydRide Employee Confirmation Request (Gmail Login)");
+  const mailtoBody = encodeURIComponent(
+    `Hi HydRide Admin,\n\nI would like to register with my Gmail account. Here are my employee confirmation details:\n\nFull Name: \nGmail Address: ${state.gmailPrefill || ""}\nCompany Name: \nDesignation: \nEmployee ID: \nMobile Number: \n\nPlease approve my Gmail account for HydRide login.\nThank you!`
+  );
+
   openModal(`
     <div class="modal-header">
-      <h2 class="modal-title">${mode === "login" ? "Official Company Sign In" : "Register with Official Company Email"}</h2>
+      <h2 class="modal-title">${mode === "login" ? "User Login" : mode === "gmail_request" ? "Gmail Employee Confirmation" : "User Registration"}</h2>
       <button class="icon-close" data-close-modal aria-label="Close">✕</button>
     </div>
 
-    <div class="alert alert-warn" style="margin-bottom:12px;">
-      <div><strong>🚫 No Gmail / Personal Emails:</strong> Only official company email IDs (e.g. <code>name@tcs.com</code>, <code>name@microsoft.com</code>, <code>name@infosys.com</code>) with <strong>6-digit OTP verification</strong> are allowed.</div>
-    </div>
-
     <div class="segmented" style="width:100%;">
-      <button style="flex:1;" class="${mode === "register" ? "active" : ""}" id="switchRegTab">Company OTP Signup</button>
-      <button style="flex:1;" class="${mode === "login" ? "active" : ""}" id="switchLoginTab">Sign In</button>
+      <button style="flex:1;" class="${mode === "login" ? "active" : ""}" id="switchLoginTab">User Login</button>
+      <button style="flex:1;" class="${mode === "register" ? "active" : ""}" id="switchRegTab">Register (OTP)</button>
+      <button style="flex:1;" class="${mode === "gmail_request" ? "active" : ""}" id="switchGmailTab">Gmail Approval</button>
     </div>
 
     ${
@@ -1892,45 +1972,91 @@ function openAuthModal(mode = "register") {
         ? `
       <form id="authLoginForm" class="form-grid">
         <div class="field">
-          <label for="loginEmail">Official Company Email</label>
-          <input id="loginEmail" type="email" class="input" placeholder="you@company.com (no gmail.com)" required />
+          <label for="loginEmail">Official Company Email (or Admin-Approved Gmail)</label>
+          <input id="loginEmail" type="email" class="input" placeholder="you@company.com" required />
         </div>
         <div class="field">
           <label for="loginPass">Password</label>
           <input id="loginPass" type="password" class="input" placeholder="••••••••" required />
         </div>
-        <button type="submit" class="btn btn-primary btn-block">Sign In</button>
+        <button type="submit" class="btn btn-primary btn-block">User Login</button>
+      </form>
+      <div style="margin-top:12px;text-align:center;font-size:0.82rem;color:var(--text-muted);">
+        Don't have a company email? <button type="button" class="btn btn-ghost btn-sm" id="linkToGmailReq" style="color:var(--primary);text-decoration:underline;padding:2px 4px;">Request Gmail Employee Approval</button>
+      </div>`
+        : mode === "gmail_request"
+        ? `
+      <div class="alert alert-warn" style="margin-bottom:12px;">
+        <div>
+          <strong>Using Gmail?</strong> Write us an email or submit your employee confirmation below with your <strong>Company Name</strong>, <strong>Designation</strong>, and <strong>Employee ID</strong>. Once Admin approves, you can register and log in with Gmail (via OTP sent to your Gmail).
+        </div>
+      </div>
+
+      <a href="mailto:${esc(adminEmail)}?subject=${mailtoSubject}&body=${mailtoBody}" class="btn btn-secondary btn-block" style="margin-bottom:12px;">
+        ✉️ Write Mail to Admin (${esc(adminEmail)})
+      </a>
+
+      <form id="gmailReqForm" class="form-grid">
+        <div class="field">
+          <label for="gmEmail">Your Gmail Address</label>
+          <input id="gmEmail" type="email" class="input" placeholder="yourname@gmail.com" value="${esc(state.gmailPrefill || "")}" required />
+        </div>
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="gmName">Full Name</label>
+            <input id="gmName" class="input" placeholder="Your full name" required />
+          </div>
+          <div class="field">
+            <label for="gmPhone">Mobile Number</label>
+            <input id="gmPhone" class="input" placeholder="+91 98480 00000" required />
+          </div>
+        </div>
+        <div class="field">
+          <label for="gmCompany">Company Name</label>
+          <input id="gmCompany" class="input" placeholder="e.g., Infosys / Startup Name" required />
+        </div>
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="gmDesig">Designation</label>
+            <input id="gmDesig" class="input" placeholder="e.g., Software Engineer" required />
+          </div>
+          <div class="field">
+            <label for="gmEmpId">Employee ID</label>
+            <input id="gmEmpId" class="input" placeholder="e.g., EMP-1042" required />
+          </div>
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">Submit Employee Confirmation to Admin</button>
       </form>`
         : pending
         ? `
-      ${
-        pending.dev_otp_preview
-          ? `<div class="dev-otp-box">
-               <strong>📬 Simulated Company Inbox (${esc(pending.company_name)})</strong><br/>
-               Verification OTP sent to <strong>${esc(pending.corp_email)}</strong>:
-               <div><span class="dev-otp-code">${esc(pending.dev_otp_preview)}</span></div>
-             </div>`
-          : `<div class="alert alert-success" style="margin-bottom:10px;">
-               <div><strong>📧 Check your company inbox (${esc(pending.company_name)}):</strong> Enter the 6-digit OTP sent to <strong>${esc(pending.corp_email)}</strong>.</div>
-             </div>`
-      }
+      <div class="alert alert-success" style="margin-bottom:12px;">
+        <div>
+          <strong>📧 Check Your Email Inbox (${esc(pending.company_name)})</strong><br/>
+          A 6-digit OTP has been sent directly to <strong>${esc(pending.corp_email)}</strong>. Please check your inbox (and spam folder) and enter the OTP below.
+        </div>
+      </div>
       <form id="authVerifyOtpForm" class="form-grid">
         <div class="field">
-          <label for="regOtpInput">Enter 6-Digit Company Email OTP</label>
-          <input id="regOtpInput" class="input" maxlength="6" placeholder="6-digit OTP" value="${esc(pending.dev_otp_preview || "")}" required />
+          <label for="regOtpInput">Enter 6-Digit Email OTP</label>
+          <input id="regOtpInput" class="input" maxlength="6" placeholder="Enter 6-digit OTP from your email" value="" autocomplete="one-time-code" required />
         </div>
-        <button type="submit" class="btn btn-verified btn-block">Confirm OTP &amp; Create Verified Account</button>
-        <button type="button" class="btn btn-ghost btn-sm" id="resetOtpBtn">← Change Company Email</button>
+        <button type="submit" class="btn btn-verified btn-block">Verify Email OTP &amp; Create Account</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="resetOtpBtn">← Use Different Email</button>
       </form>`
         : `
+      <div class="alert alert-warn" style="margin-bottom:12px;">
+        <div>
+          <strong>Email OTP Required:</strong> Official company emails receive a 6-digit OTP directly in their inbox. Using <strong>Gmail</strong>? Submit your employee confirmation in the <strong>Gmail Approval</strong> tab first.
+        </div>
+      </div>
       <form id="authReqOtpForm" class="form-grid">
         <div class="field">
-          <label for="regEmail">Official Company Email (No gmail.com / yahoo.com)</label>
-          <input id="regEmail" type="email" class="input" placeholder="e.g., chaitanya@tcs.com" required />
+          <label for="regEmail">Official Company Email (or Admin-Approved Gmail)</label>
+          <input id="regEmail" type="email" class="input" placeholder="e.g., name@company.com" required />
         </div>
         <div class="field">
           <label for="regName">Full Name</label>
-          <input id="regName" class="input" placeholder="e.g., Chaitanya K" required />
+          <input id="regName" class="input" placeholder="Your full name" required />
         </div>
         <div class="form-grid-2">
           <div class="field">
@@ -1950,23 +2076,28 @@ function openAuthModal(mode = "register") {
           <label for="regPass">Password (min 6 chars)</label>
           <input id="regPass" type="password" class="input" minlength="6" required />
         </div>
-        <button type="submit" class="btn btn-primary btn-block">Send 6-Digit Company OTP</button>
+        <button type="submit" class="btn btn-primary btn-block">Send 6-Digit OTP to My Email</button>
       </form>`
     }
   `);
 
   document.getElementById("switchLoginTab").addEventListener("click", () => openAuthModal("login"));
   document.getElementById("switchRegTab").addEventListener("click", () => openAuthModal("register"));
+  document.getElementById("switchGmailTab").addEventListener("click", () => openAuthModal("gmail_request"));
+
+  const linkToGm = document.getElementById("linkToGmailReq");
+  if (linkToGm) linkToGm.addEventListener("click", () => openAuthModal("gmail_request"));
 
   const loginForm = document.getElementById("authLoginForm");
   if (loginForm) {
     loginForm.addEventListener("submit", async (e) => {
       e.preventDefault();
+      const email = document.getElementById("loginEmail").value.trim();
       try {
         const res = await api("/api/auth/login", {
           method: "POST",
           body: {
-            email: document.getElementById("loginEmail").value.trim(),
+            email,
             password: document.getElementById("loginPass").value,
           },
         });
@@ -1980,6 +2111,38 @@ function openAuthModal(mode = "register") {
         toast(`Welcome back, ${state.user.full_name.split(" ")[0]}!`, "success");
       } catch (err) {
         toast(err.message, "error");
+        if (err.code === "GMAIL_APPROVAL_REQUIRED") {
+          state.gmailPrefill = email;
+          openAuthModal("gmail_request");
+        }
+      }
+    });
+  }
+
+  const gmailReqForm = document.getElementById("gmailReqForm");
+  if (gmailReqForm) {
+    gmailReqForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        const res = await api("/api/auth/gmail-request", {
+          method: "POST",
+          body: {
+            email: document.getElementById("gmEmail").value.trim(),
+            full_name: document.getElementById("gmName").value.trim(),
+            phone: document.getElementById("gmPhone").value.trim(),
+            company_name: document.getElementById("gmCompany").value.trim(),
+            designation: document.getElementById("gmDesig").value.trim(),
+            employee_id: document.getElementById("gmEmpId").value.trim(),
+          },
+        });
+        toast(res.message, "success");
+        if (res.status === "approved") {
+          openAuthModal("register");
+        } else {
+          closeModal();
+        }
+      } catch (err) {
+        toast(err.message, "error");
       }
     });
   }
@@ -1988,11 +2151,12 @@ function openAuthModal(mode = "register") {
   if (reqOtpForm) {
     reqOtpForm.addEventListener("submit", async (e) => {
       e.preventDefault();
+      const email = document.getElementById("regEmail").value.trim();
       try {
         const res = await api("/api/auth/register/request-otp", {
           method: "POST",
           body: {
-            email: document.getElementById("regEmail").value.trim(),
+            email,
             full_name: document.getElementById("regName").value.trim(),
             phone: document.getElementById("regPhone").value.trim(),
             gender: document.getElementById("regGender").value,
@@ -2002,12 +2166,15 @@ function openAuthModal(mode = "register") {
         state.regOtpPending = {
           corp_email: res.corp_email,
           company_name: res.company_name,
-          dev_otp_preview: res.dev_otp_preview,
         };
         toast(res.message, "success");
         openAuthModal("register");
       } catch (err) {
         toast(err.message, "error");
+        if (err.code === "GMAIL_APPROVAL_REQUIRED" || err.code === "GMAIL_PENDING_APPROVAL") {
+          state.gmailPrefill = email;
+          openAuthModal("gmail_request");
+        }
       }
     });
   }
@@ -2107,8 +2274,8 @@ async function openRideDetailModal(rideId) {
         !state.user
           ? `
         <div class="alert alert-warn" style="margin-bottom:14px;">
-          <div>Register / sign in with your official company email (OTP verified) to book this ride.</div>
-          <button class="btn btn-primary btn-sm" id="modalLoginBtn">Company Login</button>
+          <div>Sign in to book this ride.</div>
+          <button class="btn btn-primary btn-sm" id="modalLoginBtn">User Login</button>
         </div>`
           : isDriver
           ? `<div class="alert alert-success" style="margin-bottom:14px;">You are hosting this ride. Manage arrival &amp; requests in <strong>My Rides</strong> or chat below.</div>`
