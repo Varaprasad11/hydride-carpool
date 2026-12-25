@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: hydride-carpool
+    runtime: python
+    plan: free
+    buildCommand: ""
+    startCommand: "python app.py"
+    envVars:
+      - key: HYDRIDE_HOST
+        value: "0.0.0.0"
+      - key: HYDRIDE_DB_PATH
+        value: "/tmp/hydride.db"
