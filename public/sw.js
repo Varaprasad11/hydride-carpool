@@ -1,4 +1,4 @@
-const CACHE_NAME = "hydride-shell-v5";
+const CACHE_NAME = "hydride-shell-v6";
 const SHELL_ASSETS = [
   "/",
   "/styles.css",
