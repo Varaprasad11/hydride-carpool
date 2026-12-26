@@ -5,6 +5,8 @@ import os
 import re
 import secrets
 import smtplib
+import urllib.error
+import urllib.request
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 
@@ -37,20 +39,117 @@ def _admin_support_email() -> str:
 
 
 def _send_email_mandatory(to_email: str, subject: str, body_text: str):
-    """Send email via configured SMTP server (supports STARTTLS 587 and SSL 465). Raises APIError if unconfigured."""
+    """
+    Send verification email over HTTPS (port 443 — works on Render Free Tier!) or SMTP.
+    Supported methods (checked in order):
+      1. EMAIL_WEBHOOK_URL (+ optional EMAIL_WEBHOOK_SECRET) — e.g. free Google Apps Script Gmail relay
+      2. BREVO_API_KEY (+ SMTP_FROM) — Brevo REST API over HTTPS 443
+      3. RESEND_API_KEY (+ SMTP_FROM) — Resend REST API over HTTPS 443
+      4. SMTP_HOST / SMTP_USER / SMTP_PASS — standard SMTP (ports 587/465, requires paid Render or VPS)
+    """
+    sender_email = (os.environ.get("SMTP_FROM") or os.environ.get("SMTP_USER") or _admin_support_email()).strip()
+
+    # 1. Free Gmail / Custom HTTPS Webhook Relay (Google Apps Script over port 443)
+    webhook_url = os.environ.get("EMAIL_WEBHOOK_URL", "").strip()
+    if webhook_url:
+        payload = {
+            "to": to_email,
+            "subject": subject,
+            "body": body_text,
+            "secret": os.environ.get("EMAIL_WEBHOOK_SECRET", "").strip(),
+        }
+        req = urllib.request.Request(
+            webhook_url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json", "User-Agent": "HydRide/1.0"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                if resp.status >= 400:
+                    raise APIError(502, f"Email relay returned HTTP {resp.status}", "EMAIL_SEND_FAILED")
+                txt = resp.read().decode("utf-8", "replace")
+                if '"error"' in txt.lower():
+                    raise APIError(502, f"Email relay error: {txt[:160]}", "EMAIL_SEND_FAILED")
+                return
+        except APIError:
+            raise
+        except Exception as exc:
+            raise APIError(502, f"Failed to send OTP email via Gmail HTTPS relay: {exc}", "EMAIL_SEND_FAILED")
+
+    # 2. Brevo Transactional Email REST API (HTTPS port 443)
+    brevo_key = os.environ.get("BREVO_API_KEY", "").strip()
+    if brevo_key:
+        payload = {
+            "sender": {"name": "HydRide Carpool", "email": sender_email},
+            "to": [{"email": to_email}],
+            "subject": subject,
+            "textContent": body_text,
+        }
+        req = urllib.request.Request(
+            "https://api.brevo.com/v3/smtp/email",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "accept": "application/json",
+                "api-key": brevo_key,
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                if resp.status >= 400:
+                    raise APIError(502, f"Brevo API error HTTP {resp.status}", "EMAIL_SEND_FAILED")
+                return
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", "replace")[:180]
+            raise APIError(502, f"Brevo API rejected email ({exc.code}): {detail}", "EMAIL_SEND_FAILED")
+        except Exception as exc:
+            raise APIError(502, f"Failed to send OTP via Brevo API: {exc}", "EMAIL_SEND_FAILED")
+
+    # 3. Resend Email REST API (HTTPS port 443)
+    resend_key = os.environ.get("RESEND_API_KEY", "").strip()
+    if resend_key:
+        payload = {
+            "from": f"HydRide <{sender_email}>",
+            "to": [to_email],
+            "subject": subject,
+            "text": body_text,
+        }
+        req = urllib.request.Request(
+            "https://api.resend.com/emails",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {resend_key}",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                if resp.status >= 400:
+                    raise APIError(502, f"Resend API error HTTP {resp.status}", "EMAIL_SEND_FAILED")
+                return
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", "replace")[:180]
+            raise APIError(502, f"Resend API rejected email ({exc.code}): {detail}", "EMAIL_SEND_FAILED")
+        except Exception as exc:
+            raise APIError(502, f"Failed to send OTP via Resend API: {exc}", "EMAIL_SEND_FAILED")
+
+    # 4. Fallback: Standard SMTP (works locally or on paid Render / VPS; blocked on Render Free Tier)
     smtp_host = os.environ.get("SMTP_HOST", "").strip()
     smtp_user = os.environ.get("SMTP_USER", "").strip()
     smtp_pass = os.environ.get("SMTP_PASS", "").strip()
     if not (smtp_host and smtp_user and smtp_pass):
         raise APIError(
             503,
-            "Email OTP delivery is mandatory, but SMTP email settings (SMTP_HOST, SMTP_USER, SMTP_PASS) are not configured on the server yet. Please configure SMTP in your Render Environment settings so OTPs are sent directly to user inboxes.",
+            "Email OTP delivery is mandatory, but no email sender (EMAIL_WEBHOOK_URL, BREVO_API_KEY, RESEND_API_KEY, or SMTP) is configured on the server yet.",
             "SMTP_NOT_CONFIGURED",
         )
     smtp_port = int(os.environ.get("SMTP_PORT", "587"))
     msg = EmailMessage()
     msg["Subject"] = subject
-    msg["From"] = os.environ.get("SMTP_FROM", smtp_user).strip()
+    msg["From"] = sender_email
     msg["To"] = to_email
     msg.set_content(body_text)
     try:
@@ -64,13 +163,25 @@ def _send_email_mandatory(to_email: str, subject: str, body_text: str):
                 server.login(smtp_user, smtp_pass)
                 server.send_message(msg)
     except Exception as exc:
-        raise APIError(502, f"Failed to send verification email to {to_email}: {exc}", "SMTP_SEND_FAILED")
+        raise APIError(
+            502,
+            f"SMTP connection failed ({exc}). Note: Render Free Tier blocks SMTP ports 587/465 — set EMAIL_WEBHOOK_URL (Gmail Apps Script) or BREVO_API_KEY to send over HTTPS.",
+            "SMTP_SEND_FAILED",
+        )
 
 
 def _try_send_email_optional(to_email: str, subject: str, body_text: str):
-    """Best-effort notification email to Admin when SMTP is configured."""
+    """Best-effort notification email to Admin when any email provider is configured."""
     try:
-        if os.environ.get("SMTP_HOST") and os.environ.get("SMTP_USER") and os.environ.get("SMTP_PASS"):
+        has_provider = any(
+            [
+                os.environ.get("EMAIL_WEBHOOK_URL"),
+                os.environ.get("BREVO_API_KEY"),
+                os.environ.get("RESEND_API_KEY"),
+                (os.environ.get("SMTP_HOST") and os.environ.get("SMTP_USER") and os.environ.get("SMTP_PASS")),
+            ]
+        )
+        if has_provider:
             _send_email_mandatory(to_email, subject, body_text)
     except Exception:
         pass
