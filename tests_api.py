@@ -112,9 +112,14 @@ class HydRideStrictPolicyTests(unittest.TestCase):
         self.assertEqual(status, 201)
         self.assertEqual(req_res["status"], "pending")
 
-        # 3. Admin registers/logs in (dvaraprasad@eyelinestudios.com) and approves the Gmail request
+        # 3. Regular company user is NOT admin; Admin (mythology025@gmail.com) can register directly with Gmail OTP
+        regular_user, _ = self.register_verified_user(
+            "Varaprasad", "dvaraprasad@eyelinestudios.com", "+91 98480 99998"
+        )
+        self.assertFalse(regular_user["is_admin"])
+
         admin_user, adm_tok = self.register_verified_user(
-            "Varaprasad", "dvaraprasad@eyelinestudios.com", "+91 98480 99999"
+            "Founder Admin", "mythology025@gmail.com", "+91 98480 99999"
         )
         self.assertTrue(admin_user["is_admin"])
 
