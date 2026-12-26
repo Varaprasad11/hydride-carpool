@@ -4,7 +4,7 @@ import { renderLiveRouteMap } from "./map.js";
 const state = {
   tab: "find",
   user: null,
-  adminEmail: "dvaraprasad@eyelinestudios.com",
+  adminEmail: "mythology025@gmail.com",
   adminRequests: [],
   stats: {},
   today: "",
@@ -1949,7 +1949,7 @@ function openSearchResultsModal() {
 /* User Login / Signup Modal (Mandatory Email OTP + Gmail Employee Approval Workflow) */
 function openAuthModal(mode = "login") {
   const pending = state.regOtpPending;
-  const adminEmail = state.adminEmail || "dvaraprasad@eyelinestudios.com";
+  const adminEmail = state.adminEmail || "mythology025@gmail.com";
   const mailtoSubject = encodeURIComponent("HydRide Employee Confirmation Request (Gmail Login)");
   const mailtoBody = encodeURIComponent(
     `Hi HydRide Admin,\n\nI would like to register with my Gmail account. Here are my employee confirmation details:\n\nFull Name: \nGmail Address: ${state.gmailPrefill || ""}\nCompany Name: \nDesignation: \nEmployee ID: \nMobile Number: \n\nPlease approve my Gmail account for HydRide login.\nThank you!`
