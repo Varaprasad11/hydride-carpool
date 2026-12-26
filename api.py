@@ -1389,8 +1389,8 @@ def handle_api(method: str, path: str, query: dict, body: dict, token: str, db_p
 
                 if b["status"] == "confirmed":
                     conn.execute(
-                        "UPDATE rides SET available_seats = MIN(total_seats, available_seats + ?) WHERE id = ?",
-                        (b["seats"], ride_row["id"]),
+                        "UPDATE rides SET available_seats = CASE WHEN available_seats + ? > total_seats THEN total_seats ELSE available_seats + ? END WHERE id = ?",
+                        (b["seats"], b["seats"], ride_row["id"]),
                     )
 
                 penalty_applied = False
@@ -1448,8 +1448,8 @@ def handle_api(method: str, path: str, query: dict, body: dict, token: str, db_p
 
                 penalty_inr = int(ride_row["penalty_inr"] or 30)
                 conn.execute(
-                    "UPDATE rides SET available_seats = MIN(total_seats, available_seats + ?) WHERE id = ?",
-                    (b["seats"], ride_row["id"]),
+                    "UPDATE rides SET available_seats = CASE WHEN available_seats + ? > total_seats THEN total_seats ELSE available_seats + ? END WHERE id = ?",
+                    (b["seats"], b["seats"], ride_row["id"]),
                 )
                 conn.execute(
                     """
