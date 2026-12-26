@@ -127,7 +127,7 @@ def serialize_user(row, include_private: bool = False, unpaid_penalty_inr: int =
         admin_emails = {
             e.strip().lower()
             for e in (
-                __import__("os").environ.get("ADMIN_EMAILS", "dvaraprasad@eyelinestudios.com")
+                __import__("os").environ.get("ADMIN_EMAILS", "mythology025@gmail.com")
             ).split(",")
             if e.strip()
         }
