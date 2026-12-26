@@ -35,7 +35,16 @@ AVATAR_COLORS = ["#0F766E", "#0369A1", "#7C3AED", "#B45309", "#059669", "#BE185D
 
 
 def _admin_support_email() -> str:
-    return (os.environ.get("ADMIN_SUPPORT_EMAIL") or "dvaraprasad@eyelinestudios.com").strip()
+    return (os.environ.get("ADMIN_SUPPORT_EMAIL") or "mythology025@gmail.com").strip()
+
+
+def _is_admin_email(email: str) -> bool:
+    admins = {
+        e.strip().lower()
+        for e in (os.environ.get("ADMIN_EMAILS") or "mythology025@gmail.com").split(",")
+        if e.strip()
+    }
+    return (email or "").strip().lower() in admins
 
 
 def _send_email_mandatory(to_email: str, subject: str, body_text: str):
@@ -416,7 +425,11 @@ def handle_api(method: str, path: str, query: dict, body: dict, token: str, db_p
             designation = ""
             employee_id = ""
 
-            if _is_personal_email(email):
+            if _is_admin_email(email):
+                company = "HydRide Admin"
+                designation = "Founder / Admin"
+                employee_id = "ADMIN-01"
+            elif _is_personal_email(email):
                 approved = _approved_gmail_record(conn, email)
                 if not approved:
                     pending = conn.execute(
@@ -609,7 +622,7 @@ def handle_api(method: str, path: str, query: dict, body: dict, token: str, db_p
             code = (body.get("code") or "").strip()
             if not EMAIL_RE.match(email):
                 raise APIError(400, "Please enter a valid email address.")
-            if _is_personal_email(email) and not _approved_gmail_record(conn, email):
+            if _is_personal_email(email) and not _is_admin_email(email) and not _approved_gmail_record(conn, email):
                 raise APIError(403, "Admin approval is required before registering with Gmail.", "GMAIL_APPROVAL_REQUIRED")
             if len(code) != 6 or not code.isdigit():
                 raise APIError(400, "Please enter the 6-digit OTP sent to your email.")
@@ -641,8 +654,8 @@ def handle_api(method: str, path: str, query: dict, body: dict, token: str, db_p
                 INSERT INTO users (
                     full_name, email, password_hash, phone, gender, avatar_color,
                     corp_email, corp_company, corp_verified, corp_verified_at,
-                    employee_id, designation, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
+                    employee_id, designation, is_admin, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
                 """,
                 (
                     rec["full_name"],
@@ -656,6 +669,7 @@ def handle_api(method: str, path: str, query: dict, body: dict, token: str, db_p
                     ts,
                     rec["employee_id"] or "",
                     rec["designation"] or "",
+                    1 if _is_admin_email(rec["corp_email"]) else 0,
                     ts,
                 ),
             )
@@ -678,7 +692,7 @@ def handle_api(method: str, path: str, query: dict, body: dict, token: str, db_p
             password = body.get("password") or ""
             if not EMAIL_RE.match(email):
                 raise APIError(400, "Please enter a valid email address.")
-            if _is_personal_email(email) and not _approved_gmail_record(conn, email):
+            if _is_personal_email(email) and not _is_admin_email(email) and not _approved_gmail_record(conn, email):
                 raise APIError(
                     403,
                     f"Gmail login requires Admin employee approval first. Please write to {_admin_support_email()} or submit your Company Name, Designation, and Employee ID for approval.",
